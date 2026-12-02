@@ -145,8 +145,12 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
     };
   }, [isOpen, shellType]);
 
-  // If cwd changes and terminal is already open, restart in new cwd
+  // If cwd changes and terminal is already open, restart in new cwd.
+  // (Opening the panel or switching shell is handled by the effect above.)
+  const lastCwdRef = useRef(cwd);
   useEffect(() => {
+    if (lastCwdRef.current === cwd) return;
+    lastCwdRef.current = cwd;
     if (isOpen && cwd && window.zeusAPI?.terminal && terminalInstanceRef.current) {
       terminalInstanceRef.current.clear();
       window.zeusAPI.terminal.restart(
@@ -156,7 +160,8 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
         terminalInstanceRef.current.rows
       );
     }
-  }, [cwd, shellType]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cwd]);
 
   // Update terminal theme when dark/light mode toggles
   useEffect(() => {
@@ -222,16 +227,8 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
 
   const handleSwitchShell = (newShell: ShellType) => {
     if (newShell === shellType) return;
+    // Changing shellType re-creates the terminal and starts the new shell (effect above)
     onShellChange?.(newShell);
-    if (terminalInstanceRef.current && window.zeusAPI?.terminal) {
-      terminalInstanceRef.current.clear();
-      window.zeusAPI.terminal.restart(
-        cwd || undefined,
-        newShell,
-        terminalInstanceRef.current.cols,
-        terminalInstanceRef.current.rows
-      );
-    }
   };
 
   if (!isOpen) return null;
