@@ -1,6 +1,6 @@
 {
   "name": "zeus-ide",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Editor de código desktop open source com Monaco e terminal integrado",
   "license": "MIT",
@@ -22,8 +22,7 @@
     "clean": "node -e \"require('fs').rmSync('release',{recursive:true,force:true})\"",
     "pack": "npm run clean && npm run build && electron-builder --win --dir",
     "dist": "npm run clean && npm run build && electron-builder --win nsis",
-    "dist:portable": "npm run clean && npm run build && electron-builder --win portable",
-    "release": "npm run clean && npm run build && electron-builder --win nsis portable --publish always"
+    "release": "npm run clean && npm run build && electron-builder --win nsis --publish always"
   },
   "build": {
     "appId": "com.zeus.ide",
@@ -45,8 +44,7 @@
     ],
     "win": {
       "target": [
-        "nsis",
-        "portable"
+        "nsis"
       ],
       "icon": "build/icon.ico"
     },
@@ -66,9 +64,6 @@
         "releaseType": "draft"
       }
     ],
-    "portable": {
-      "artifactName": "ZeusIDE-Portable-${version}.${ext}"
-    },
     "electronLanguages": [
       "pt-BR",
       "en-US"

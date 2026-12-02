@@ -1,4 +1,4 @@
-# Builds the Windows installer + portable .exe and attaches them to a draft
+# Builds the Windows installer and attaches them to a draft
 # GitHub Release whenever a version tag is pushed:
 #
 #   npm version patch        # bumps package.json and creates the tag (e.g. v0.1.1)

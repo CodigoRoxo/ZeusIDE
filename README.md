@@ -21,12 +21,9 @@
 
 ## Download
 
-Na página de [Releases](https://github.com/CodigoRoxo/ZeusIDE/releases/latest) há duas opções:
+Na página de [Releases](https://github.com/CodigoRoxo/ZeusIDE/releases/latest), baixe o **`ZeusIDE-Setup-x.y.z.exe`**: instalador com atalhos no menu Iniciar que **recebe atualizações automáticas**.
 
-| Arquivo | Para quem |
-| :--- | :--- |
-| `ZeusIDE-Setup-x.y.z.exe` | Instalador com atalhos no menu Iniciar. **Recebe atualizações automáticas.** |
-| `ZeusIDE-Portable-x.y.z.exe` | Executável único, sem instalação (bom para pendrive). Atualização manual. |
+> **Procurando a versão portátil?** A partir da 0.5.0 o Zeus é distribuído só como instalador. A versão portátil não recebia atualizações automáticas e abria mais devagar (extraía o app inteiro a cada execução). Quem usa o `ZeusIDE-Portable-0.3.0.exe` pode continuar usando, mas ele não será mais atualizado: instale o `ZeusIDE-Setup` para receber as novidades.
 
 > **Aviso do Windows SmartScreen:** o executável ainda não é assinado digitalmente, então o Windows pode mostrar "O Windows protegeu o computador". Clique em **Mais informações → Executar assim mesmo**. O código-fonte completo está neste repositório, e você pode compilar o seu próprio executável (veja abaixo).
 
@@ -115,7 +112,6 @@ Você também pode dar um duplo clique em `run-zeus.bat`.
 
 ```bash
 npm run dist            # instalador  -> release/ZeusIDE-Setup-x.y.z.exe
-npm run dist:portable   # portátil    -> release/ZeusIDE-Portable-x.y.z.exe
 ```
 
 A pasta `release/` é apagada antes de cada build, então ela só guarda a versão que você acabou de gerar. Os instaladores oficiais são gerados pelo GitHub Actions a cada tag de versão e ficam em [Releases](https://github.com/CodigoRoxo/ZeusIDE/releases).
