@@ -1,5 +1,6 @@
-import React, { useEffect, useRef } from 'react';
-import Editor, { OnMount } from '@monaco-editor/react';
+import React, { useEffect, useRef, useState } from 'react';
+import Editor, { DiffEditor, OnMount } from '@monaco-editor/react';
+import { AlertTriangle, GitCompare, Download, Check, X } from 'lucide-react';
 import type { editor as monacoEditor } from 'monaco-editor';
 import {
   ZEUS_THEME_NAME,
@@ -7,6 +8,7 @@ import {
   zeusDarkNeonTheme,
   zeusLightTheme,
 } from '../../theme/monacoTheme';
+import '../../theme/monacoSetup';
 import { OpenFile, CursorPosition } from '../../types/ide';
 
 interface CodeEditorProps {
@@ -22,6 +24,10 @@ interface CodeEditorProps {
   showMinimap?: boolean;
   /** Ctrl+mouse wheel over the code: +1 to grow the font, -1 to shrink it */
   onZoomFont?: (delta: number) => void;
+  /** Conflict with a change made outside the IDE: take the disk version */
+  onAcceptExternal?: () => void;
+  /** Conflict with a change made outside the IDE: keep the editor's text */
+  onKeepMine?: () => void;
 }
 
 export const CodeEditor: React.FC<CodeEditorProps> = ({
@@ -34,7 +40,17 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   fontSize = 14,
   showMinimap = true,
   onZoomFont,
+  onAcceptExternal,
+  onKeepMine,
 }) => {
+  const hasConflict = file.diskContent !== undefined;
+  const wasDeleted = file.diskContent === null;
+  const [comparing, setComparing] = useState(false);
+  // Leave the compare view once the conflict is resolved (or on another file)
+  useEffect(() => {
+    if (!hasConflict || wasDeleted) setComparing(false);
+  }, [hasConflict, wasDeleted, file.path]);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const monacoRef = useRef<typeof import('monaco-editor') | null>(null);
   const editorRef = useRef<monacoEditor.IStandaloneCodeEditor | null>(null);
@@ -104,8 +120,78 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
   }, [activeThemeName]);
 
+  const barButton =
+    'flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium transition-colors whitespace-nowrap';
+
   return (
-    <div ref={containerRef} className="w-full h-full bg-zeus-bg relative">
+    <div className="w-full h-full flex flex-col bg-zeus-bg">
+      {hasConflict && (
+        <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-amber-500/30 bg-amber-500/10 text-xs text-zeus-text">
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+          <span className="flex-1 min-w-[200px]">
+            {wasDeleted
+              ? 'Este arquivo foi apagado fora do Zeus. Suas alterações continuam aqui; salve para criá-lo de novo.'
+              : 'Este arquivo foi alterado fora do Zeus, e você tem alterações não salvas. Qual versão você quer manter?'}
+          </span>
+          {!wasDeleted && (
+            <button
+              onClick={onAcceptExternal}
+              className={`${barButton} border-zeus-border hover:bg-zeus-hover`}
+              title="Descarta suas alterações e carrega o arquivo como está no disco"
+            >
+              <Download className="w-3 h-3" /> Usar a versão externa
+            </button>
+          )}
+          <button
+            onClick={onKeepMine}
+            className={`${barButton} border-purple-500/50 bg-purple-500/15 hover:bg-purple-500/25`}
+            title="Mantém o que está no editor; ao salvar, sobrescreve o arquivo"
+          >
+            <Check className="w-3 h-3" /> Manter as minhas
+          </button>
+          {!wasDeleted && (
+            <button
+              onClick={() => setComparing((c) => !c)}
+              className={`${barButton} border-zeus-border hover:bg-zeus-hover`}
+              title="Mostra as duas versões lado a lado, com as diferenças destacadas"
+            >
+              {comparing ? <X className="w-3 h-3" /> : <GitCompare className="w-3 h-3" />}
+              {comparing ? 'Fechar comparação' : 'Comparar'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {comparing && typeof file.diskContent === 'string' && (
+        <div className="shrink-0 grid grid-cols-2 text-[11px] font-medium text-zeus-muted border-b border-zeus-border">
+          <span className="px-3 py-1">Versão externa (no disco)</span>
+          <span className="px-3 py-1 border-l border-zeus-border">Sua versão (não salva)</span>
+        </div>
+      )}
+
+    <div ref={containerRef} className="flex-1 min-h-0 relative">
+      {comparing && typeof file.diskContent === 'string' && (
+        <div className="absolute inset-0 z-10 bg-zeus-bg">
+          <DiffEditor
+            height="100%"
+            language={file.language}
+            original={file.diskContent}
+            modified={file.content}
+            theme={activeThemeName}
+            options={{
+              readOnly: true,
+              originalEditable: false,
+              renderSideBySide: true,
+              fontSize,
+              fontFamily: "'Fira Code', 'JetBrains Mono', 'Consolas', monospace",
+              minimap: { enabled: false },
+              scrollBeyondLastLine: false,
+              automaticLayout: true,
+              renderOverviewRuler: true,
+            }}
+          />
+        </div>
+      )}
       <Editor
         height="100%"
         path={file.path}
@@ -145,6 +231,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           wordWrap: 'on',
         }}
       />
+    </div>
     </div>
   );
 };

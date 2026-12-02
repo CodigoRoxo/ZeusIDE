@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
-import * as monaco from 'monaco-editor';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { FolderOpen, Terminal as TerminalIcon, FileText } from 'lucide-react';
 import { OpenFile, CursorPosition, EditorGroup } from '../../types/ide';
 import { TabBar, DraggedTab, readDraggedTab, TAB_DRAG_TYPE } from './TabBar';
-import { CodeEditor } from './CodeEditor';
 import { BRAND_LOGO_BASE64 } from '../../assets/brandLogo';
+
+// Monaco is heavy: load it only when the first file is opened
+const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
 import { MAX_GROUPS } from '../../hooks/useTabs';
 
 interface EditorAreaProps {
@@ -19,6 +20,8 @@ interface EditorAreaProps {
   onSplit: () => void;
   onCloseGroup: (groupIndex: number) => void;
   onChangeContent: (path: string, content: string) => void;
+  onAcceptExternal: (path: string) => void;
+  onKeepMine: (path: string) => void;
   onCursorChange: (pos: CursorPosition) => void;
   onOpenFolder: () => void;
   onToggleTerminal: () => void;
@@ -43,6 +46,8 @@ export const EditorArea: React.FC<EditorAreaProps> = ({
   onSplit,
   onCloseGroup,
   onChangeContent,
+  onAcceptExternal,
+  onKeepMine,
   onCursorChange,
   onOpenFolder,
   onToggleTerminal,
@@ -56,13 +61,25 @@ export const EditorArea: React.FC<EditorAreaProps> = ({
   const [dropZone, setDropZone] = useState<{ group: number; side: 'center' | 'right' } | null>(null);
 
   // Dispose Monaco models of files that are no longer open in any group
-  const openUris = files.map((f) => monaco.Uri.parse(f.path).toString()).join('\n');
+  const openPaths = files.map((f) => f.path).join('\n');
+  // No file opened yet means Monaco was never needed: don't load it just to clean up
+  const hasOpenedFiles = useRef(false);
+  if (openPaths) hasOpenedFiles.current = true;
   useEffect(() => {
-    const open = new Set(openUris ? openUris.split('\n') : []);
-    for (const model of monaco.editor.getModels()) {
-      if (!open.has(model.uri.toString())) model.dispose();
-    }
-  }, [openUris]);
+    if (!hasOpenedFiles.current) return;
+    let cancelled = false;
+    import('../../theme/monacoSetup').then(({ monaco }) => {
+      if (cancelled) return;
+      const open = new Set(openPaths ? openPaths.split('\n').map((p) => monaco.Uri.parse(p).toString()) : []);
+      for (const model of monaco.editor.getModels()) {
+        // inmemory:// models belong to the compare (diff) view, which manages its own
+        if (model.uri.scheme !== 'inmemory' && !open.has(model.uri.toString())) model.dispose();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [openPaths]);
 
   const handleResizeStart = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -303,6 +320,7 @@ export const EditorArea: React.FC<EditorAreaProps> = ({
                 onDrop={(e) => handleEditorDrop(e, groupIndex)}
               >
                 {activeFile && (
+                  <Suspense fallback={null}>
                   <CodeEditor
                     file={activeFile}
                     theme={theme}
@@ -313,7 +331,10 @@ export const EditorArea: React.FC<EditorAreaProps> = ({
                     fontSize={editorFontSize}
                     showMinimap={showMinimap}
                     onZoomFont={onZoomFont}
+                    onAcceptExternal={() => onAcceptExternal(activeFile.path)}
+                    onKeepMine={() => onKeepMine(activeFile.path)}
                   />
+                  </Suspense>
                 )}
 
                 {/* Drop preview while dragging a tab */}

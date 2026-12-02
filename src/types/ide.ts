@@ -14,6 +14,11 @@ export interface OpenFile {
   savedContent: string;
   isDirty: boolean;
   language: string;
+  /**
+   * Set when the file changed outside the IDE while it had unsaved edits:
+   * the new text on disk, or null if it was deleted. Undefined = no conflict.
+   */
+  diskContent?: string | null;
 }
 
 /** One editor column: the paths of its tabs (in order) and which one is shown */
