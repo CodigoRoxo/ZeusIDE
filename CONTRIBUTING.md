@@ -58,4 +58,4 @@ npm version patch      # ou minor / major: atualiza o package.json e cria a tag
 git push --follow-tags
 ```
 
-O GitHub Actions gera o instalador e o portátil e cria um **rascunho** de release. Revise as notas no GitHub e clique em **Publish release**. A partir daí, as cópias instaladas recebem a atualização automaticamente.
+O GitHub Actions gera o instalador e cria um **rascunho** de release. Revise as notas no GitHub e clique em **Publish release**. A partir daí, as cópias instaladas recebem a atualização automaticamente.
