@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow } from 'electron';
+import { LIST_IGNORED_DIRS } from './fileService';
 
 // Batches bursts of events (e.g. git checkout, npm install) into one notification
 const DEBOUNCE_MS = 250;
-// Changes inside these folders are noisy and never shown as edits
-const IGNORED_SEGMENTS = new Set(['.git', 'node_modules']);
+// Changes inside build/dependency folders are noisy (npm install, builds) and would
+// make the explorer reload constantly; same list as the quick-open index
+const IGNORED_SEGMENTS = LIST_IGNORED_DIRS;
 
 export class WatchService {
   private watcher: fs.FSWatcher | null = null;

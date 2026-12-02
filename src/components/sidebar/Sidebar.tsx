@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useMemo, useEffect } from 'react';
 import {
   FolderOpen,
   Plus,
@@ -8,7 +8,11 @@ import {
   Shapes,
 } from 'lucide-react';
 import { FileNode } from '../../types/ide';
-import { FileItem } from './FileItem';
+import { FileItem, ROW_HEIGHT, indentFor, CreateKind } from './FileItem';
+
+type Row =
+  | { type: 'node'; node: FileNode; level: number; isExpanded: boolean }
+  | { type: 'create'; level: number };
 
 interface SidebarProps {
   rootPath: string | null;
@@ -50,9 +54,57 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [sidebarWidth, setSidebarWidth] = useState<number>(250);
   const isResizingRef = useRef(false);
 
-  const [isCreatingRootFile, setIsCreatingRootFile] = useState(false);
-  const [isCreatingRootFolder, setIsCreatingRootFolder] = useState(false);
-  const [rootItemName, setRootItemName] = useState('');
+  // Inline "new file/folder" input: shown as the first row inside `parent`
+  const [creating, setCreating] = useState<{ parent: string; kind: CreateKind } | null>(null);
+  const [newItemName, setNewItemName] = useState('');
+
+  // Stable handlers for the memoized rows, always calling the latest props
+  const propsRef = useRef({ onSelectFile, onToggleFolder, onDeleteItem, onRenameItem, expandedFolders });
+  propsRef.current = { onSelectFile, onToggleFolder, onDeleteItem, onRenameItem, expandedFolders };
+  const handlers = useMemo(() => ({
+    select: (node: FileNode, toSide?: boolean) => propsRef.current.onSelectFile(node, toSide),
+    toggle: (path: string) => propsRef.current.onToggleFolder(path),
+    remove: (path: string) => propsRef.current.onDeleteItem(path),
+    rename: (oldPath: string, newName: string) => propsRef.current.onRenameItem(oldPath, newName),
+    startCreate: (parent: string, kind: CreateKind) => {
+      setNewItemName('');
+      setCreating({ parent, kind });
+      if (!propsRef.current.expandedFolders.has(parent)) propsRef.current.onToggleFolder(parent);
+    },
+  }), []);
+
+  // Flattens the visible part of the tree into rows
+  const rows = useMemo(() => {
+    const out: Row[] = [];
+    if (creating && creating.parent === rootPath) out.push({ type: 'create', level: 0 });
+    const walk = (nodes: FileNode[], level: number) => {
+      for (const node of nodes) {
+        const isExpanded = node.isDirectory && expandedFolders.has(node.path);
+        out.push({ type: 'node', node, level, isExpanded });
+        if (isExpanded) {
+          if (creating && creating.parent === node.path) out.push({ type: 'create', level: level + 1 });
+          if (node.children) walk(node.children, level + 1);
+        }
+      }
+    };
+    walk(fileTree, 0);
+    return out;
+  }, [fileTree, expandedFolders, creating, rootPath]);
+
+  // Virtualization: only the rows in (or near) the viewport are mounted
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(600);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setViewportHeight(el.clientHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [rootPath]);
+  const OVERSCAN = 10;
+  const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+  const last = Math.min(rows.length, Math.ceil((scrollTop + viewportHeight) / ROW_HEIGHT) + OVERSCAN);
 
   const rootFolderName = rootPath ? rootPath.replace(/\\/g, '/').split('/').pop() : null;
 
@@ -80,24 +132,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
     window.addEventListener('mouseup', handleMouseUp);
   }, [sidebarWidth]);
 
-  const handleRootCreate = async (e: React.FormEvent) => {
+  const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!rootPath || !rootItemName.trim()) {
-      setIsCreatingRootFile(false);
-      setIsCreatingRootFolder(false);
-      return;
-    }
-
-    if (isCreatingRootFile) {
-      await onCreateFile(rootPath, rootItemName.trim());
-    } else if (isCreatingRootFolder) {
-      await onCreateFolder(rootPath, rootItemName.trim());
-    }
-
-    setRootItemName('');
-    setIsCreatingRootFile(false);
-    setIsCreatingRootFolder(false);
+    const target = creating;
+    const name = newItemName.trim();
+    setCreating(null);
+    setNewItemName('');
+    if (!target || !name) return;
+    if (target.kind === 'file') await onCreateFile(target.parent, name);
+    else await onCreateFolder(target.parent, name);
   };
+
+  const renderCreateRow = (level: number) => (
+    <div style={{ paddingLeft: `${indentFor(level)}px`, height: ROW_HEIGHT }} className="pr-2 flex items-center">
+      <form onSubmit={handleCreateSubmit} className="flex items-center space-x-1 w-full">
+        <span className="text-zeus-muted">
+          {creating?.kind === 'folder' ? (
+            <FolderPlus className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+          ) : (
+            <Plus className="w-3.5 h-3.5 text-purple-600 dark:text-fuchsia-400" />
+          )}
+        </span>
+        <input
+          autoFocus
+          type="text"
+          placeholder={creating?.kind === 'folder' ? 'Nome da pasta...' : 'Nome do arquivo...'}
+          value={newItemName}
+          onChange={(e) => setNewItemName(e.target.value)}
+          onBlur={() => setCreating(null)}
+          className="bg-zeus-panel border border-purple-500/50 text-zeus-text px-1.5 py-0.5 rounded text-xs w-full outline-none"
+        />
+      </form>
+    </div>
+  );
 
   return (
     <aside
@@ -123,14 +190,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {rootPath && (
           <div className="flex items-center space-x-1">
             <button
-              onClick={() => setIsCreatingRootFile(true)}
+              onClick={() => rootPath && handlers.startCreate(rootPath, 'file')}
               className="p-1 hover:text-zeus-text hover:bg-zeus-hover rounded transition-colors text-zeus-muted"
               title="Novo Arquivo na Raiz"
             >
               <Plus className="w-3.5 h-3.5 text-purple-600 dark:text-fuchsia-400" />
             </button>
             <button
-              onClick={() => setIsCreatingRootFolder(true)}
+              onClick={() => rootPath && handlers.startCreate(rootPath, 'folder')}
               className="p-1 hover:text-zeus-text hover:bg-zeus-hover rounded transition-colors text-zeus-muted"
               title="Nova Pasta na Raiz"
             >
@@ -157,52 +224,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Main File Tree Area */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden p-1 space-y-0.5">
-        {/* Root inline creation */}
-        {(isCreatingRootFile || isCreatingRootFolder) && rootPath && (
-          <div className="px-2 py-1">
-            <form onSubmit={handleRootCreate} className="flex items-center space-x-1">
-              <span className="text-zeus-muted">
-                {isCreatingRootFolder ? (
-                  <FolderPlus className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-                ) : (
-                  <Plus className="w-3.5 h-3.5 text-purple-600 dark:text-fuchsia-400" />
-                )}
-              </span>
-              <input
-                autoFocus
-                type="text"
-                placeholder={isCreatingRootFolder ? 'Nova pasta...' : 'Novo arquivo...'}
-                value={rootItemName}
-                onChange={(e) => setRootItemName(e.target.value)}
-                onBlur={() => {
-                  setIsCreatingRootFile(false);
-                  setIsCreatingRootFolder(false);
-                }}
-                className="bg-zeus-panel border border-purple-500/50 text-zeus-text px-2 py-0.5 rounded text-xs w-full outline-none"
-              />
-            </form>
-          </div>
-        )}
-
-        {/* Tree Nodes */}
+      <div
+        ref={scrollRef}
+        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        className="flex-1 overflow-y-auto overflow-x-hidden p-1"
+      >
+        {/* Tree rows (virtualized) */}
         {rootPath ? (
-          fileTree.length > 0 ? (
-            fileTree.map((node) => (
-              <FileItem
-                key={node.path}
-                node={node}
-                level={0}
-                expandedFolders={expandedFolders}
-                activeFilePath={activeFilePath}
-                onSelectFile={onSelectFile}
-                onToggleFolder={onToggleFolder}
-                onCreateFile={onCreateFile}
-                onCreateFolder={onCreateFolder}
-                onDeleteItem={onDeleteItem}
-                onRenameItem={onRenameItem}
-              />
-            ))
+          rows.length > 0 ? (
+            <div style={{ height: rows.length * ROW_HEIGHT, position: 'relative' }}>
+              <div style={{ transform: `translateY(${first * ROW_HEIGHT}px)` }}>
+                {rows.slice(first, last).map((row) =>
+                  row.type === 'create' ? (
+                    <React.Fragment key="__create__">{renderCreateRow(row.level)}</React.Fragment>
+                  ) : (
+                    <FileItem
+                      key={row.node.path}
+                      node={row.node}
+                      level={row.level}
+                      isExpanded={row.isExpanded}
+                      isActive={activeFilePath === row.node.path}
+                      onSelectFile={handlers.select}
+                      onToggleFolder={handlers.toggle}
+                      onStartCreate={handlers.startCreate}
+                      onDeleteItem={handlers.remove}
+                      onRenameItem={handlers.rename}
+                    />
+                  )
+                )}
+              </div>
+            </div>
           ) : (
             <div className="p-4 text-center text-xs text-zeus-muted">
               Pasta vazia. Crie um arquivo ou pasta acima.
