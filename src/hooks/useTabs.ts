@@ -206,19 +206,17 @@ export function useTabs() {
     applyGroups([merged], 0);
   }, [applyGroups]);
 
+  // Runs on every keystroke. The content is stored in place (Monaco's model already
+  // holds the real text), and React only re-renders when the dirty flag flips, so
+  // typing doesn't re-render the whole workspace.
   const updateContent = useCallback((path: string, newContent: string) => {
-    setFiles((prev) =>
-      prev.map((tab) => {
-        if (tab.path === path) {
-          return {
-            ...tab,
-            content: newContent,
-            isDirty: newContent !== tab.savedContent,
-          };
-        }
-        return tab;
-      })
-    );
+    const tab = filesRef.current.find((t) => t.path === path);
+    if (!tab) return;
+    tab.content = newContent;
+    const isDirty = newContent !== tab.savedContent;
+    if (isDirty === tab.isDirty) return;
+    filesRef.current = filesRef.current.map((t) => (t === tab ? { ...t, isDirty } : t));
+    setFiles(filesRef.current);
   }, []);
 
   const saveFile = useCallback(async (path: string): Promise<boolean> => {
@@ -230,7 +228,7 @@ export function useTabs() {
       setFiles((prev) =>
         prev.map((t) =>
           t.path === path
-            ? { ...t, savedContent: tabToSave.content, isDirty: t.content !== tabToSave.content }
+            ? { ...t, savedContent: tabToSave.content, isDirty: t.content !== tabToSave.content, diskContent: undefined }
             : t
         )
       );
@@ -282,28 +280,59 @@ export function useTabs() {
     applyGroups(next, activeGroupRef.current);
   }, [applyGroups]);
 
-  // Pick up edits made outside the IDE; tabs with unsaved changes are left alone
+  /** Replaces one open file (by path) in state and in the ref. */
+  const patchFile = useCallback((path: string, patch: (t: OpenFile) => OpenFile) => {
+    filesRef.current = filesRef.current.map((t) => (t.path === path ? patch(t) : t));
+    setFiles(filesRef.current);
+  }, []);
+
+  // Pick up edits made outside the IDE. Clean tabs just reload; tabs with unsaved
+  // changes get a conflict (diskContent) so the user decides what to keep.
   const reloadChangedFiles = useCallback(async (changedPaths: string[]) => {
     if (!window.zeusAPI) return;
     const changed = new Set(changedPaths.map(normalizePath));
-    const candidates = filesRef.current.filter((t) => !t.isDirty && changed.has(normalizePath(t.path)));
+    const candidates = filesRef.current.filter((t) => changed.has(normalizePath(t.path)));
 
     for (const tab of candidates) {
       try {
         const result = await window.zeusAPI.readFile(tab.path);
-        if (!result.ok || result.content === tab.savedContent) continue;
-        setFiles((prev) =>
-          prev.map((t) =>
-            t.path === tab.path && !t.isDirty
-              ? { ...t, content: result.content, savedContent: result.content }
-              : t
-          )
-        );
-      } catch {
-        // File removed or locked mid-write; the next change event will retry
+        if (!result.ok) continue;
+        patchFile(tab.path, (t) => {
+          if (result.content === t.savedContent) {
+            // Disk matches what we last saved/loaded (e.g. our own save): no conflict
+            return t.diskContent === undefined ? t : { ...t, diskContent: undefined };
+          }
+          if (!t.isDirty) return { ...t, content: result.content, savedContent: result.content, diskContent: undefined };
+          return t.diskContent === result.content ? t : { ...t, diskContent: result.content };
+        });
+      } catch (error) {
+        // Deleted outside while it had unsaved work: warn instead of losing it silently.
+        // Other errors (file locked mid-write) are retried on the next change event.
+        if (String(error).includes('ENOENT')) {
+          patchFile(tab.path, (t) => (t.isDirty && t.diskContent !== null ? { ...t, diskContent: null } : t));
+        }
       }
     }
-  }, []);
+  }, [patchFile]);
+
+  /** Conflict choice: take the version on disk, dropping the unsaved edits. */
+  const acceptExternal = useCallback((path: string) => {
+    patchFile(path, (t) =>
+      typeof t.diskContent === 'string'
+        ? { ...t, content: t.diskContent, savedContent: t.diskContent, isDirty: false, diskContent: undefined }
+        : t
+    );
+  }, [patchFile]);
+
+  /** Conflict choice: keep the editor's text; the next save overwrites the disk. */
+  const keepMine = useCallback((path: string) => {
+    patchFile(path, (t) => {
+      if (t.diskContent === undefined) return t;
+      // Compare future edits against what is really on disk now
+      const savedContent = t.diskContent ?? '';
+      return { ...t, savedContent, isDirty: t.content !== savedContent || t.diskContent === null, diskContent: undefined };
+    });
+  }, [patchFile]);
 
   // Tell the main process which files are unsaved, so closing the window can warn
   const dirtyNames = files.filter((t) => t.isDirty).map((t) => t.name).join('\n');
@@ -368,5 +397,7 @@ export function useTabs() {
     handlePathRenamed,
     handlePathDeleted,
     reloadChangedFiles,
+    acceptExternal,
+    keepMine,
   };
 }

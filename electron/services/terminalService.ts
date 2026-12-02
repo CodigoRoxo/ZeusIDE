@@ -3,11 +3,33 @@ import { BrowserWindow } from 'electron';
 
 export type ShellType = 'cmd' | 'powershell';
 
+// Output is sent to the renderer in batches (~one frame), so a noisy build or log
+// doesn't flood IPC with thousands of tiny messages
+const FLUSH_MS = 16;
+
 export class TerminalService {
   private ptyProcess: pty.IPty | null = null;
   private window: BrowserWindow | null = null;
   private currentCwd: string = process.cwd();
   private currentShell: ShellType = 'cmd';
+  private outBuffer = '';
+  private flushTimer: NodeJS.Timeout | null = null;
+
+  private send(data: string) {
+    this.outBuffer += data;
+    if (this.flushTimer) return;
+    this.flushTimer = setTimeout(() => this.flush(), FLUSH_MS);
+  }
+
+  private flush() {
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = null;
+    if (!this.outBuffer) return;
+    if (this.window && !this.window.isDestroyed()) {
+      this.window.webContents.send('terminal:data', this.outBuffer);
+    }
+    this.outBuffer = '';
+  }
 
   setWindow(win: BrowserWindow) {
     this.window = win;
@@ -45,13 +67,16 @@ export class TerminalService {
         env: process.env as Record<string, string>,
       });
 
-      this.ptyProcess.onData((data: string) => {
-        if (this.window && !this.window.isDestroyed()) {
-          this.window.webContents.send('terminal:data', data);
-        }
+      const proc = this.ptyProcess;
+      // A shell that was replaced (switch CMD/PowerShell, restart) exits a moment later:
+      // ignore its output and exit, or it would print a bogus message and detach the new one
+      proc.onData((data: string) => {
+        if (this.ptyProcess === proc) this.send(data);
       });
 
-      this.ptyProcess.onExit(({ exitCode }) => {
+      proc.onExit(({ exitCode }) => {
+        if (this.ptyProcess !== proc) return;
+        this.flush();
         if (this.window && !this.window.isDestroyed()) {
           this.window.webContents.send('terminal:data', `\r\n[Processo finalizado com código ${exitCode}]\r\n`);
         }
@@ -87,6 +112,10 @@ export class TerminalService {
   }
 
   kill() {
+    // Drop pending output of the shell being closed
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = null;
+    this.outBuffer = '';
     if (this.ptyProcess) {
       try {
         this.ptyProcess.kill();

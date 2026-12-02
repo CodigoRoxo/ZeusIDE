@@ -9,7 +9,7 @@ const BINARY_SNIFF_BYTES = 8000;
 // Upper bound for the quick-open index, to stay responsive on huge folders
 const MAX_LISTED_FILES = 20000;
 // Folders skipped when indexing the project for quick open
-const LIST_IGNORED_DIRS = new Set([
+export const LIST_IGNORED_DIRS = new Set([
   '.git', 'node_modules', 'dist', 'dist-electron', 'build', 'out', 'release',
   '.next', '.nuxt', '.cache', 'coverage', 'target', '__pycache__', '.venv', 'venv',
 ]);
@@ -75,8 +75,9 @@ export class FileService {
     const files: string[] = [];
     const queue = [rootPath];
 
-    while (queue.length > 0 && files.length < MAX_LISTED_FILES) {
-      const dir = queue.shift() as string;
+    // Index instead of shift(): shift() is O(n) and slows down on big trees
+    for (let head = 0; head < queue.length && files.length < MAX_LISTED_FILES; head++) {
+      const dir = queue[head];
       let entries;
       try {
         entries = await fs.readdir(dir, { withFileTypes: true });

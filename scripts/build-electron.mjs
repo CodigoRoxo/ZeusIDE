@@ -16,6 +16,7 @@ async function buildElectron() {
     platform: 'node',
     target: 'node22',
     external: ['electron', 'node-pty', 'electron-updater'],
+    // Kept for debugging; package.json excludes *.map from the installer
     sourcemap: true,
     format: 'cjs',
   });

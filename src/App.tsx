@@ -35,6 +35,7 @@ export const App: React.FC = () => {
     openFolder,
     openFolderPath,
     refreshTree,
+    refreshChanged,
     toggleFolder,
     createFile,
     createFolder,
@@ -59,6 +60,8 @@ export const App: React.FC = () => {
     handlePathRenamed,
     handlePathDeleted,
     reloadChangedFiles,
+    acceptExternal,
+    keepMine,
     saveActiveFile,
     saveAll,
   } = useTabs();
@@ -240,12 +243,12 @@ export const App: React.FC = () => {
   }, [rootPath, expandedFolders, groupsKey, activeGroup]);
 
   // React to changes made outside the IDE (git, npm, other editors)
-  const refreshTreeRef = useRef(refreshTree);
-  refreshTreeRef.current = refreshTree;
+  const refreshChangedRef = useRef(refreshChanged);
+  refreshChangedRef.current = refreshChanged;
   useEffect(() => {
     if (!window.zeusAPI?.onFilesChanged) return;
     return window.zeusAPI.onFilesChanged((paths) => {
-      refreshTreeRef.current(true);
+      refreshChangedRef.current(paths);
       reloadChangedFiles(paths);
       projectFilesStale.current = true;
     });
@@ -340,6 +343,8 @@ export const App: React.FC = () => {
               onSplit={splitEditor}
               onCloseGroup={closeGroup}
               onChangeContent={updateContent}
+              onAcceptExternal={acceptExternal}
+              onKeepMine={keepMine}
               onCursorChange={setCursorPos}
               onOpenFolder={openFolder}
               onToggleTerminal={handleToggleTerminal}

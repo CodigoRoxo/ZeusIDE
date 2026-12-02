@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { FileNode } from '../types/ide';
 
 export function useFileSystem() {
@@ -74,6 +74,55 @@ export function useFileSystem() {
       if (!silent) setIsLoading(false);
     }
   }, [rootPath, expandedFolders, loadDirectory, populateExpanded]);
+
+  const treeRef = useRef(fileTree);
+  treeRef.current = fileTree;
+  const rootRef = useRef(rootPath);
+  rootRef.current = rootPath;
+
+  /**
+   * Reloads only the folders that contain the changed paths (and are visible), instead
+   * of re-reading every expanded folder. Used for watcher events (git, npm, other editors).
+   */
+  const refreshChanged = useCallback(async (changedPaths: string[]) => {
+    const root = rootRef.current;
+    if (!root) return;
+    const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const dirs = new Set<string>();
+    for (const p of changedPaths) {
+      const n = norm(p);
+      const cut = n.lastIndexOf('/');
+      if (cut > 0) dirs.add(n.slice(0, cut));
+      dirs.add(n); // the path itself, when it is a folder whose contents changed
+    }
+
+    // Keeps already-loaded subfolders when a folder's listing is replaced
+    const merge = (fresh: FileNode[], old: FileNode[] = []) => {
+      const byPath = new Map(old.map((o) => [o.path, o]));
+      return fresh.map((f) => {
+        const prev = byPath.get(f.path);
+        return prev && prev.isDirectory === f.isDirectory && prev.children ? { ...f, children: prev.children } : f;
+      });
+    };
+
+    const update = async (nodes: FileNode[]): Promise<FileNode[]> =>
+      Promise.all(
+        nodes.map(async (node) => {
+          if (!node.isDirectory || !node.children) return node;
+          let children = node.children;
+          if (dirs.has(norm(node.path))) children = merge(await loadDirectory(node.path), children);
+          const updated = await update(children);
+          return updated.every((c, i) => c === node.children![i]) && updated.length === node.children.length
+            ? node
+            : { ...node, children: updated };
+        })
+      );
+
+    let top = treeRef.current;
+    if (dirs.has(norm(root))) top = merge(await loadDirectory(root), top);
+    const next = await update(top);
+    if (rootRef.current === root) setFileTree(next);
+  }, [loadDirectory]);
 
   // Watch the open project so external changes (git, npm, other editors) show up
   useEffect(() => {
@@ -182,6 +231,7 @@ export function useFileSystem() {
     openFolder,
     openFolderPath,
     refreshTree,
+    refreshChanged,
     toggleFolder,
     createFile,
     createFolder,
